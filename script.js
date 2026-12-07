@@ -8,9 +8,41 @@ Always yours,`;
 
 const storageKey = "a-little-love-letter";
 
-// Detect recipient (read-only) mode: URL must have shared=1
+// ---------------------------------------------------------------------------
+// Link encoding — letter data lives in the URL hash, never in query params.
+// Format: #v1.<base64url(JSON)>
+// The hash is never sent to the server, so the content stays private.
+// ---------------------------------------------------------------------------
+
+function encodePayload(data) {
+    const json = JSON.stringify(data);
+    // btoa needs a binary string; encode to UTF-8 bytes first
+    const bytes = new TextEncoder().encode(json);
+    let binary = "";
+    bytes.forEach((b) => { binary += String.fromCharCode(b); });
+    return "v1." + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodePayload(hash) {
+    try {
+        const raw = hash.replace(/^#/, "");
+        if (!raw.startsWith("v1.")) return null;
+        const b64 = raw.slice(3).replace(/-/g, "+").replace(/_/g, "/");
+        const binary = atob(b64);
+        const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+        return JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+        return null;
+    }
+}
+
+// Detect recipient (read-only) mode: hash payload present
+const hashPayload = decodePayload(window.location.hash);
+const isRecipientView = hashPayload !== null && hashPayload.shared === true;
+
+// Legacy: also handle old ?shared=1 query-param links gracefully
 const sharedParams = new URLSearchParams(window.location.search);
-const isRecipientView = sharedParams.get("shared") === "1";
+const isLegacyShare = sharedParams.get("shared") === "1";
 
 const messageInput = document.querySelector("#message-input");
 const fontSelect = document.querySelector("#font-select");
@@ -90,10 +122,17 @@ try {
     console.error("Could not read saved letter settings.", error);
 }
 
-// Load from URL params (shared links override localStorage)
-if (sharedParams.has("message")) messageInput.value = sharedParams.get("message");
-if (["playfair", "dancing", "baskerville"].includes(sharedParams.get("font"))) {
-    fontSelect.value = sharedParams.get("font");
+// Load from URL — hash payload takes priority, then legacy query params, then localStorage
+if (isRecipientView) {
+    messageInput.value = typeof hashPayload.message === "string" ? hashPayload.message : defaultMessage;
+    if (["playfair", "dancing", "baskerville"].includes(hashPayload.font)) {
+        fontSelect.value = hashPayload.font;
+    }
+} else if (isLegacyShare) {
+    if (sharedParams.has("message")) messageInput.value = sharedParams.get("message");
+    if (["playfair", "dancing", "baskerville"].includes(sharedParams.get("font"))) {
+        fontSelect.value = sharedParams.get("font");
+    }
 }
 
 saveSettings();
@@ -295,7 +334,9 @@ musicUrlInput.addEventListener("change", () => {
 
 removeMusic.addEventListener("click", () => clearMusic());
 
-const linkedMusic = sharedParams.get("music");
+const linkedMusic = isRecipientView
+    ? (hashPayload.music || null)
+    : (isLegacyShare ? sharedParams.get("music") : null);
 if (linkedMusic) {
     musicUrlInput.value = linkedMusic;
     if (setHostedMusic(linkedMusic)) {
@@ -308,25 +349,25 @@ document.querySelector("#share-letter").addEventListener("click", () => {
     if (enteredMusicUrl && enteredMusicUrl !== externalMusicUrl && !setHostedMusic(enteredMusicUrl)) return;
 
     saveSettings();
+
+    // Build payload — message content stays inside the hash, never in the URL path or query
+    const payload = {
+        shared: true,
+        message: messageInput.value,
+        font: fontSelect.value,
+    };
+    if (externalMusicUrl) payload.music = externalMusicUrl;
+
     const shareUrl = new URL(window.location.href);
-    // Strip any existing params then set only what the recipient needs
-    shareUrl.search = "";
-    shareUrl.searchParams.set("shared", "1");
-    shareUrl.searchParams.set("message", messageInput.value);
-    shareUrl.searchParams.set("font", fontSelect.value);
-    if (externalMusicUrl) {
-        shareUrl.searchParams.set("music", externalMusicUrl);
-    }
+    shareUrl.search = "";           // strip any old query params
+    shareUrl.hash = encodePayload(payload);
 
     shareLinkOutput.value = shareUrl.href;
     shareLinkBox.hidden = false;
     shareLinkCopied.hidden = true;
 
-    // Auto-copy
     if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(shareUrl.href).then(() => {
-            showCopied();
-        }).catch(() => {
+        navigator.clipboard.writeText(shareUrl.href).then(showCopied).catch(() => {
             shareLinkOutput.focus();
             shareLinkOutput.select();
         });
