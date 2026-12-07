@@ -6,7 +6,26 @@ I hope you never forget how loved and appreciated you are. Today, tomorrow, and 
 
 Always yours,`;
 
-const storageKey = "a-little-love-letter";
+// ---------------------------------------------------------------------------
+// Sender identity
+// Every person who opens the plain site gets a unique sender ID on their
+// device. Their draft is saved under that ID so no two senders ever share
+// or overwrite each other's letter.
+// ---------------------------------------------------------------------------
+
+const SENDER_ID_KEY = "alll-sender-id";
+
+function getOrCreateSenderId() {
+    let id = localStorage.getItem(SENDER_ID_KEY);
+    if (!id) {
+        // crypto.randomUUID is widely supported; fall back to Math.random
+        id = typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        localStorage.setItem(SENDER_ID_KEY, id);
+    }
+    return id;
+}
 
 // ---------------------------------------------------------------------------
 // Link encoding — letter data lives in the URL hash, never in query params.
@@ -16,7 +35,6 @@ const storageKey = "a-little-love-letter";
 
 function encodePayload(data) {
     const json = JSON.stringify(data);
-    // btoa needs a binary string; encode to UTF-8 bytes first
     const bytes = new TextEncoder().encode(json);
     let binary = "";
     bytes.forEach((b) => { binary += String.fromCharCode(b); });
@@ -36,36 +54,48 @@ function decodePayload(hash) {
     }
 }
 
-// Detect recipient (read-only) mode: hash payload present
+// ---------------------------------------------------------------------------
+// Determine view mode on load
+// ---------------------------------------------------------------------------
+
 const hashPayload = decodePayload(window.location.hash);
 const isRecipientView = hashPayload !== null && hashPayload.shared === true;
 
-// Legacy: also handle old ?shared=1 query-param links gracefully
+// Legacy: handle old ?shared=1 query-param links gracefully
 const sharedParams = new URLSearchParams(window.location.search);
 const isLegacyShare = sharedParams.get("shared") === "1";
 
-const messageInput = document.querySelector("#message-input");
-const fontSelect = document.querySelector("#font-select");
+// Sender draft storage key — unique per sender, ignored in recipient view
+const senderId = isRecipientView ? null : getOrCreateSenderId();
+const draftKey = senderId ? `alll-draft-${senderId}` : null;
+
+// ---------------------------------------------------------------------------
+// DOM references
+// ---------------------------------------------------------------------------
+
+const messageInput  = document.querySelector("#message-input");
+const fontSelect    = document.querySelector("#font-select");
 const letterContent = document.querySelector("#letter-content");
-const letterPaper = document.querySelector("#letter-paper");
+const letterPaper   = document.querySelector("#letter-paper");
 const letterOverlay = document.querySelector("#letter-overlay");
-const envelope = document.querySelector("#open-letter");
-const envelopeHint = document.querySelector("#envelope-hint");
+const envelope      = document.querySelector("#open-letter");
+const envelopeHint  = document.querySelector("#envelope-hint");
 const settingsPanel = document.querySelector("#settings-panel");
-const settingsTrigger = document.querySelector("#settings-trigger");
-const settingsBackdrop = document.querySelector("#settings-backdrop");
-const musicInput = document.querySelector("#music-input");
+const settingsTrigger   = document.querySelector("#settings-trigger");
+const settingsBackdrop  = document.querySelector("#settings-backdrop");
+const musicInput    = document.querySelector("#music-input");
 const musicUrlInput = document.querySelector("#music-url-input");
-const musicLabel = document.querySelector("#music-label");
-const musicStatus = document.querySelector("#music-status");
-const music = document.querySelector("#letter-music");
-const removeMusic = document.querySelector("#remove-music");
-const shareLinkOutput = document.querySelector("#share-link-output");
-const shareLinkBox = document.querySelector("#share-link-box");
-const copyLinkBtn = document.querySelector("#copy-link-btn");
-const copyIcon = document.querySelector("#copy-icon");
-const shareLinkCopied = document.querySelector("#share-link-copied");
-const scrollHint = document.querySelector("#scroll-hint");
+const musicLabel    = document.querySelector("#music-label");
+const musicStatus   = document.querySelector("#music-status");
+const music         = document.querySelector("#letter-music");
+const removeMusic   = document.querySelector("#remove-music");
+const shareLinkOutput  = document.querySelector("#share-link-output");
+const shareLinkBox     = document.querySelector("#share-link-box");
+const copyLinkBtn      = document.querySelector("#copy-link-btn");
+const copyIcon         = document.querySelector("#copy-icon");
+const shareLinkCopied  = document.querySelector("#share-link-copied");
+const scrollHint    = document.querySelector("#scroll-hint");
+
 let musicUrl = null;
 let externalMusicUrl = "";
 let scrollFrame = 0;
@@ -73,9 +103,11 @@ let scrollDelay = 0;
 let scrollStartedAt = 0;
 let userHasScrolled = false;
 
-// --- Recipient (read-only) mode ---
-// When opened via a shared link, hide settings completely.
-if (isRecipientView) {
+// ---------------------------------------------------------------------------
+// Recipient (read-only) mode — hide the entire settings UI
+// ---------------------------------------------------------------------------
+
+if (isRecipientView || isLegacyShare) {
     settingsTrigger.hidden = true;
     settingsTrigger.setAttribute("aria-hidden", "true");
     settingsPanel.setAttribute("aria-hidden", "true");
@@ -83,25 +115,30 @@ if (isRecipientView) {
     settingsBackdrop.hidden = true;
 }
 
+// ---------------------------------------------------------------------------
+// Render + save
+// ---------------------------------------------------------------------------
+
 function renderMessage(message) {
     letterContent.replaceChildren();
-    const paragraphs = message.split(/\n\s*\n/);
-
-    paragraphs.forEach((text) => {
-        const paragraph = document.createElement("p");
-        paragraph.textContent = text;
-        letterContent.append(paragraph);
+    message.split(/\n\s*\n/).forEach((text) => {
+        const p = document.createElement("p");
+        p.textContent = text;
+        letterContent.append(p);
     });
 }
 
 function saveSettings() {
     const settings = { message: messageInput.value, font: fontSelect.value };
 
-    try {
-        localStorage.setItem(storageKey, JSON.stringify(settings));
-    } catch (error) {
-        musicStatus.textContent = "Your browser couldn't save these changes. They will last until you close this page.";
-        console.error("Could not save letter settings.", error);
+    // Only save to localStorage when in sender mode
+    if (draftKey) {
+        try {
+            localStorage.setItem(draftKey, JSON.stringify(settings));
+        } catch (error) {
+            musicStatus.textContent = "Your browser couldn't save these changes. They will last until you close this page.";
+            console.error("Could not save letter settings.", error);
+        }
     }
 
     renderMessage(settings.message);
@@ -109,29 +146,33 @@ function saveSettings() {
     letterPaper.classList.add(`font-${settings.font}`);
 }
 
-try {
-    const savedSettings = JSON.parse(localStorage.getItem(storageKey) || "null");
-    messageInput.value = typeof savedSettings?.message === "string" ? savedSettings.message : defaultMessage;
+// ---------------------------------------------------------------------------
+// Load initial content — priority: hash payload > legacy params > sender draft
+// ---------------------------------------------------------------------------
 
-    if (["playfair", "dancing", "baskerville"].includes(savedSettings?.font)) {
-        fontSelect.value = savedSettings.font;
-    }
-} catch (error) {
-    messageInput.value = defaultMessage;
-    musicStatus.textContent = "Saved settings couldn't be read; using the default letter instead.";
-    console.error("Could not read saved letter settings.", error);
-}
-
-// Load from URL — hash payload takes priority, then legacy query params, then localStorage
 if (isRecipientView) {
+    // Recipient: read straight from the encoded link, never touch localStorage
     messageInput.value = typeof hashPayload.message === "string" ? hashPayload.message : defaultMessage;
     if (["playfair", "dancing", "baskerville"].includes(hashPayload.font)) {
         fontSelect.value = hashPayload.font;
     }
 } else if (isLegacyShare) {
+    // Old-style link
     if (sharedParams.has("message")) messageInput.value = sharedParams.get("message");
     if (["playfair", "dancing", "baskerville"].includes(sharedParams.get("font"))) {
         fontSelect.value = sharedParams.get("font");
+    }
+} else {
+    // Sender: load their own draft, keyed to their unique sender ID
+    try {
+        const saved = JSON.parse(localStorage.getItem(draftKey) || "null");
+        messageInput.value = typeof saved?.message === "string" ? saved.message : defaultMessage;
+        if (["playfair", "dancing", "baskerville"].includes(saved?.font)) {
+            fontSelect.value = saved.font;
+        }
+    } catch (error) {
+        messageInput.value = defaultMessage;
+        console.error("Could not read saved letter settings.", error);
     }
 }
 
@@ -139,6 +180,10 @@ saveSettings();
 
 messageInput.addEventListener("input", saveSettings);
 fontSelect.addEventListener("change", saveSettings);
+
+// ---------------------------------------------------------------------------
+// Settings panel open/close
+// ---------------------------------------------------------------------------
 
 function setSettingsOpen(isOpen) {
     settingsPanel.classList.toggle("is-open", isOpen);
@@ -162,7 +207,7 @@ settingsBackdrop.addEventListener("click", () => setSettingsOpen(false));
 
 // Help box toggle
 const helpTrigger = document.querySelector("#help-trigger");
-const helpBox = document.querySelector("#help-box");
+const helpBox     = document.querySelector("#help-box");
 
 helpTrigger.addEventListener("click", () => {
     const isOpen = !helpBox.hidden;
@@ -170,6 +215,10 @@ helpTrigger.addEventListener("click", () => {
     helpTrigger.setAttribute("aria-expanded", String(!isOpen));
     helpTrigger.classList.toggle("is-active", !isOpen);
 });
+
+// ---------------------------------------------------------------------------
+// Auto-scroll
+// ---------------------------------------------------------------------------
 
 function stopAutoScroll() {
     window.clearTimeout(scrollDelay);
@@ -226,6 +275,10 @@ letterPaper.addEventListener("keydown", (event) => {
     }
 });
 
+// ---------------------------------------------------------------------------
+// Envelope open / close
+// ---------------------------------------------------------------------------
+
 function openLetter() {
     envelope.classList.add("is-open");
     envelopeHint.classList.add("is-hidden");
@@ -236,9 +289,7 @@ function openLetter() {
     startAutoScroll();
 
     if (music.src) {
-        music.play().then(() => {
-            musicStatus.textContent = "Music is playing.";
-        }).catch((error) => {
+        music.play().catch((error) => {
             musicStatus.textContent = "Your browser couldn't play this song. Try a different audio file.";
             console.error("Could not play the selected song.", error);
         });
@@ -261,6 +312,10 @@ document.querySelector("#close-letter").addEventListener("click", closeLetter);
 letterOverlay.addEventListener("click", (event) => {
     if (event.target === letterOverlay) closeLetter();
 });
+
+// ---------------------------------------------------------------------------
+// Music
+// ---------------------------------------------------------------------------
 
 musicInput.addEventListener("change", () => {
     const [file] = musicInput.files || [];
@@ -299,7 +354,6 @@ function clearMusic(statusMessage = "Song removed.") {
 
 function setHostedMusic(rawUrl) {
     let parsedUrl;
-
     try {
         parsedUrl = new URL(rawUrl);
     } catch {
@@ -334,9 +388,11 @@ musicUrlInput.addEventListener("change", () => {
 
 removeMusic.addEventListener("click", () => clearMusic());
 
+// Load music from shared link if present
 const linkedMusic = isRecipientView
     ? (hashPayload.music || null)
     : (isLegacyShare ? sharedParams.get("music") : null);
+
 if (linkedMusic) {
     musicUrlInput.value = linkedMusic;
     if (setHostedMusic(linkedMusic)) {
@@ -344,13 +400,16 @@ if (linkedMusic) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Share link generation
+// ---------------------------------------------------------------------------
+
 document.querySelector("#share-letter").addEventListener("click", () => {
     const enteredMusicUrl = musicUrlInput.value.trim();
     if (enteredMusicUrl && enteredMusicUrl !== externalMusicUrl && !setHostedMusic(enteredMusicUrl)) return;
 
     saveSettings();
 
-    // Build payload — message content stays inside the hash, never in the URL path or query
     const payload = {
         shared: true,
         message: messageInput.value,
@@ -359,7 +418,7 @@ document.querySelector("#share-letter").addEventListener("click", () => {
     if (externalMusicUrl) payload.music = externalMusicUrl;
 
     const shareUrl = new URL(window.location.href);
-    shareUrl.search = "";           // strip any old query params
+    shareUrl.search = "";
     shareUrl.hash = encodePayload(payload);
 
     shareLinkOutput.value = shareUrl.href;
@@ -399,6 +458,10 @@ function showCopied() {
         copyIcon.textContent = "⎘";
     }, 2200);
 }
+
+// ---------------------------------------------------------------------------
+// Misc
+// ---------------------------------------------------------------------------
 
 music.addEventListener("error", () => {
     if (music.src) musicStatus.textContent = "This audio file couldn't be played. Try a different file.";
