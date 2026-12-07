@@ -7,6 +7,11 @@ I hope you never forget how loved and appreciated you are. Today, tomorrow, and 
 Always yours,`;
 
 const storageKey = "a-little-love-letter";
+
+// Detect recipient (read-only) mode: URL must have shared=1
+const sharedParams = new URLSearchParams(window.location.search);
+const isRecipientView = sharedParams.get("shared") === "1";
+
 const messageInput = document.querySelector("#message-input");
 const fontSelect = document.querySelector("#font-select");
 const letterContent = document.querySelector("#letter-content");
@@ -24,6 +29,10 @@ const musicStatus = document.querySelector("#music-status");
 const music = document.querySelector("#letter-music");
 const removeMusic = document.querySelector("#remove-music");
 const shareLinkOutput = document.querySelector("#share-link-output");
+const shareLinkBox = document.querySelector("#share-link-box");
+const copyLinkBtn = document.querySelector("#copy-link-btn");
+const copyIcon = document.querySelector("#copy-icon");
+const shareLinkCopied = document.querySelector("#share-link-copied");
 const scrollHint = document.querySelector("#scroll-hint");
 let musicUrl = null;
 let externalMusicUrl = "";
@@ -31,6 +40,16 @@ let scrollFrame = 0;
 let scrollDelay = 0;
 let scrollStartedAt = 0;
 let userHasScrolled = false;
+
+// --- Recipient (read-only) mode ---
+// When opened via a shared link, hide settings completely.
+if (isRecipientView) {
+    settingsTrigger.hidden = true;
+    settingsTrigger.setAttribute("aria-hidden", "true");
+    settingsPanel.setAttribute("aria-hidden", "true");
+    settingsPanel.inert = true;
+    settingsBackdrop.hidden = true;
+}
 
 function renderMessage(message) {
     letterContent.replaceChildren();
@@ -71,10 +90,10 @@ try {
     console.error("Could not read saved letter settings.", error);
 }
 
-const sharedSettings = new URLSearchParams(window.location.search);
-if (sharedSettings.has("message")) messageInput.value = sharedSettings.get("message");
-if (["playfair", "dancing", "baskerville"].includes(sharedSettings.get("font"))) {
-    fontSelect.value = sharedSettings.get("font");
+// Load from URL params (shared links override localStorage)
+if (sharedParams.has("message")) messageInput.value = sharedParams.get("message");
+if (["playfair", "dancing", "baskerville"].includes(sharedParams.get("font"))) {
+    fontSelect.value = sharedParams.get("font");
 }
 
 saveSettings();
@@ -101,6 +120,17 @@ settingsTrigger.addEventListener("click", () => setSettingsOpen(true));
 document.querySelector("#close-settings").addEventListener("click", () => setSettingsOpen(false));
 document.querySelector("#done-settings").addEventListener("click", () => setSettingsOpen(false));
 settingsBackdrop.addEventListener("click", () => setSettingsOpen(false));
+
+// Help box toggle
+const helpTrigger = document.querySelector("#help-trigger");
+const helpBox = document.querySelector("#help-box");
+
+helpTrigger.addEventListener("click", () => {
+    const isOpen = !helpBox.hidden;
+    helpBox.hidden = isOpen;
+    helpTrigger.setAttribute("aria-expanded", String(!isOpen));
+    helpTrigger.classList.toggle("is-active", !isOpen);
+});
 
 function stopAutoScroll() {
     window.clearTimeout(scrollDelay);
@@ -265,7 +295,7 @@ musicUrlInput.addEventListener("change", () => {
 
 removeMusic.addEventListener("click", () => clearMusic());
 
-const linkedMusic = sharedSettings.get("music");
+const linkedMusic = sharedParams.get("music");
 if (linkedMusic) {
     musicUrlInput.value = linkedMusic;
     if (setHostedMusic(linkedMusic)) {
@@ -279,34 +309,55 @@ document.querySelector("#share-letter").addEventListener("click", () => {
 
     saveSettings();
     const shareUrl = new URL(window.location.href);
+    // Strip any existing params then set only what the recipient needs
+    shareUrl.search = "";
+    shareUrl.searchParams.set("shared", "1");
     shareUrl.searchParams.set("message", messageInput.value);
     shareUrl.searchParams.set("font", fontSelect.value);
     if (externalMusicUrl) {
         shareUrl.searchParams.set("music", externalMusicUrl);
-    } else {
-        shareUrl.searchParams.delete("music");
     }
 
     shareLinkOutput.value = shareUrl.href;
-    shareLinkOutput.hidden = false;
+    shareLinkBox.hidden = false;
+    shareLinkCopied.hidden = true;
 
+    // Auto-copy
     if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(shareUrl.href).then(() => {
-            musicStatus.textContent = musicUrl && !externalMusicUrl
-                ? "Share link copied. The uploaded audio file will stay on this device."
-                : "Share link copied. Send it to your special someone.";
-        }).catch((error) => {
-            musicStatus.textContent = "Link ready below, but copying was blocked. Select the link to copy it.";
+            showCopied();
+        }).catch(() => {
             shareLinkOutput.focus();
             shareLinkOutput.select();
-            console.error("Could not copy the share link.", error);
         });
     } else {
-        musicStatus.textContent = "Link ready below. Select the link to copy it.";
         shareLinkOutput.focus();
         shareLinkOutput.select();
     }
 });
+
+copyLinkBtn.addEventListener("click", () => {
+    if (!shareLinkOutput.value) return;
+    if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(shareLinkOutput.value).then(showCopied).catch(() => {
+            shareLinkOutput.focus();
+            shareLinkOutput.select();
+        });
+    } else {
+        shareLinkOutput.focus();
+        shareLinkOutput.select();
+        showCopied();
+    }
+});
+
+function showCopied() {
+    shareLinkCopied.hidden = false;
+    copyIcon.textContent = "✓";
+    setTimeout(() => {
+        shareLinkCopied.hidden = true;
+        copyIcon.textContent = "⎘";
+    }, 2200);
+}
 
 music.addEventListener("error", () => {
     if (music.src) musicStatus.textContent = "This audio file couldn't be played. Try a different file.";

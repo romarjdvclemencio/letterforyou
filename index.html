@@ -89,7 +89,21 @@
                 <p class="eyebrow">Make it yours</p>
                 <h2 id="settings-title">Letter settings</h2>
             </div>
-            <button class="close-settings" id="close-settings" type="button" aria-label="Close settings">×</button>
+            <div class="settings-heading-actions">
+                <button class="help-trigger" id="help-trigger" type="button" aria-label="How to use this" aria-expanded="false">?</button>
+                <button class="close-settings" id="close-settings" type="button" aria-label="Close settings">×</button>
+            </div>
+        </div>
+
+        <div class="help-box" id="help-box" hidden aria-live="polite">
+            <p class="help-box-title">✦ How it works</p>
+            <ol class="help-steps">
+                <li>Write your message and pick a letter style below.</li>
+                <li>Optionally add a song — use a hosted link so it travels with the share link.</li>
+                <li>Click <strong>Save &amp; get link</strong>. The link is copied automatically.</li>
+                <li>Send the link to your recipient. They can open and read the letter, but cannot edit it or see these settings.</li>
+            </ol>
+            <p class="help-note">Your edits are always saved in this browser. The recipient only ever sees what you locked in when you generated the link.</p>
         </div>
         <label class="field-label" for="message-input">Your message</label>
         <textarea id="message-input" rows="9" maxlength="4000" spellcheck="true"></textarea>
@@ -114,8 +128,23 @@
         <button class="remove-music" id="remove-music" type="button" hidden>Remove song</button>
         <p class="field-help">Music starts when the envelope opens. Use a hosted link to include music in a share link; uploaded files stay on this device.</p>
         <p class="music-status" id="music-status" role="status" aria-live="polite"></p>
-        <button class="share-button" id="share-letter" type="button">Copy share link <span aria-hidden="true">↗</span></button>
-        <input class="share-link-output" id="share-link-output" type="text" readonly aria-label="Your share link" hidden>
+
+        <div class="share-section" id="share-section">
+            <button class="share-button" id="share-letter" type="button">
+                <span aria-hidden="true">🔒</span> Save &amp; get link
+            </button>
+            <div class="share-link-box" id="share-link-box" hidden>
+                <p class="share-link-label">Send this link to your recipient — they can only read it, not edit it.</p>
+                <div class="share-link-row">
+                    <input class="share-link-output" id="share-link-output" type="text" readonly aria-label="Your share link">
+                    <button class="copy-link-btn" id="copy-link-btn" type="button" aria-label="Copy link">
+                        <span id="copy-icon" aria-hidden="true">⎘</span>
+                    </button>
+                </div>
+                <p class="share-link-copied" id="share-link-copied" hidden>✓ Copied!</p>
+            </div>
+        </div>
+
         <button class="done-button" id="done-settings" type="button">Done <span aria-hidden="true">♥</span></button>
     </aside>
     <audio id="letter-music" loop preload="none"></audio>
